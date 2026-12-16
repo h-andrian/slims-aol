@@ -112,6 +112,9 @@ if (\$conn->connect_error) {
     unset ADMIN_HASH ADMIN_PASS
 fi
 
+# Ensure Apache (www-data) can write runtime config files like csp.php
+chown -R www-data:www-data /var/www/html/config
+
 # Adapt Apache to Railway dynamic PORT if provided
 if [ -n "${PORT:-}" ] && [ "${PORT}" != "80" ]; then
     sed -i "s/Listen 80/Listen ${PORT}/g" /etc/apache2/ports.conf
