@@ -54,9 +54,9 @@ exit(\$conn->connect_error ? 1 : 0);
 done
 echo "Database is ready."
 
-# Randomize admin password on first startup only
+# Randomize admin password only if explicitly requested
 INIT_FLAG="/var/www/html/files/.admin_initialized"
-if [ ! -f "$INIT_FLAG" ]; then
+if [ "${RANDOMIZE_ADMIN_PASS:-false}" = "true" ] && [ ! -f "$INIT_FLAG" ]; then
     ADMIN_PASS=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 16)
     export ADMIN_PASS
     ADMIN_HASH=$(php -r "echo password_hash(getenv('ADMIN_PASS'), PASSWORD_BCRYPT);")
@@ -97,6 +97,12 @@ if (\$stmt->affected_rows > 0) {
     unset ADMIN_PASS
 else
     echo "Admin password already initialized, skipping."
+fi
+
+# Adapt Apache to Railway dynamic PORT if provided
+if [ -n "${PORT:-}" ] && [ "${PORT}" != "80" ]; then
+    sed -i "s/Listen 80/Listen ${PORT}/g" /etc/apache2/ports.conf
+    sed -i "s/<VirtualHost \*:80>/<VirtualHost *:${PORT}>/g" /etc/apache2/sites-available/000-default.conf
 fi
 
 # Start the PHP application
