@@ -112,6 +112,16 @@ if (\$conn->connect_error) {
     unset ADMIN_HASH ADMIN_PASS
 fi
 
+# Fix reverse-proxy HTTPS and port detection (e.g. Railway) so redirects don't include internal :8080
+cat <<'EOF' >/var/www/html/config/proxy_fix.php
+<?php
+if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') {
+    $_SERVER['HTTPS'] = 'on';
+    $_SERVER['SERVER_PORT'] = 443;
+}
+EOF
+echo "auto_prepend_file=/var/www/html/config/proxy_fix.php" >/usr/local/etc/php/conf.d/proxy-fix.ini
+
 # Ensure Apache (www-data) can write runtime config files like csp.php
 chown -R www-data:www-data /var/www/html/config
 
