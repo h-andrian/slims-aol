@@ -1,10 +1,19 @@
 #!/bin/sh
 
+APP_ENV="${ENV:-${APP_ENV:-production}}"
+DB_HOST="${DB_HOST:-${MYSQLHOST:-db}}"
+DB_PORT="${DB_PORT:-${MYSQLPORT:-3306}}"
+DB_USER="${DB_USER:-${MYSQLUSER:-root}}"
+DB_PASS="${DB_PASS:-${MYSQLPASSWORD:-}}"
+DB_NAME="${DB_NAME:-${MYSQLDATABASE:-senayan}}"
+
+export DB_HOST DB_PORT DB_USER DB_PASS DB_NAME
+
 # Write environment variables to env.php
 cat <<EOF >/var/www/html/config/env.php
 <?php
-\$env = "${ENV}";
-\$conditional_environment = "${ENV}";
+\$env = "${APP_ENV}";
+\$conditional_environment = "${APP_ENV}";
 \$based_on_ip = false;
 \$range_ip = [''];
 if (\$based_on_ip) {
@@ -17,7 +26,6 @@ if (\$based_on_ip) {
 EOF
 
 echo "PHP configuration file created: /var/www/html/config/env.php"
-cat /var/www/html/config/env.php
 
 # Write environment variables to database.php
 cat <<EOF >/var/www/html/config/database.php
@@ -41,18 +49,42 @@ return [
 EOF
 
 echo "PHP configuration file created: /var/www/html/config/database.php"
-cat /var/www/html/config/database.php
 
 # Wait for database to be ready
-echo "Waiting for database to be ready..."
+echo "Waiting for database (${DB_HOST}:${DB_PORT}/${DB_NAME}) to be ready..."
 until php -r "
-\$conn = new mysqli(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
+\$conn = @new mysqli(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
 exit(\$conn->connect_error ? 1 : 0);
 " 2>/dev/null; do
     echo "  Database not ready, retrying in 2s..."
     sleep 2
 done
 echo "Database is ready."
+
+# Auto-seed database if empty (e.g. fresh Railway MySQL)
+if [ -f "/var/www/html/railway_seed.sql" ]; then
+    php -r "
+    \$conn = new mysqli(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
+    \$res = \$conn->query(\"SHOW TABLES LIKE 'user'\");
+    if (\$res && \$res->num_rows === 0) {
+        echo 'Empty database detected. Importing railway_seed.sql...' . PHP_EOL;
+        \$sql = file_get_contents('/var/www/html/railway_seed.sql');
+        if (\$conn->multi_query(\$sql)) {
+            do {
+                if (\$r = \$conn->store_result()) { \$r->free(); }
+            } while (\$conn->more_results() && \$conn->next_result());
+        }
+        if (\$conn->errno) {
+            echo 'Seed warning: ' . \$conn->error . PHP_EOL;
+        } else {
+            echo 'Database seeded successfully!' . PHP_EOL;
+        }
+    } else {
+        echo 'Database already initialized, skipping seed.' . PHP_EOL;
+    }
+    \$conn->close();
+    "
+fi
 
 # Randomize admin password only if explicitly requested
 INIT_FLAG="/var/www/html/files/.admin_initialized"
@@ -73,30 +105,11 @@ if (\$conn->connect_error) {
 \$user = 'admin';
 \$stmt->bind_param('ss', \$hash, \$user);
 \$stmt->execute();
-if (\$stmt->affected_rows > 0) {
-    echo 'Admin password updated successfully.' . PHP_EOL;
-} else {
-    echo 'Warning: admin user not found or password unchanged.' . PHP_EOL;
-}
 \$stmt->close();
 \$conn->close();
 "
-
     touch "$INIT_FLAG"
-    unset ADMIN_HASH
-
-    echo ""
-    echo "========================================================"
-    echo "  SLIMS FIRST-TIME SETUP - ADMIN CREDENTIALS"
-    echo "  Username : admin"
-    echo "  Password : ${ADMIN_PASS}"
-    echo "  Please change your password immediately after login!"
-    echo "========================================================"
-    echo ""
-
-    unset ADMIN_PASS
-else
-    echo "Admin password already initialized, skipping."
+    unset ADMIN_HASH ADMIN_PASS
 fi
 
 # Adapt Apache to Railway dynamic PORT if provided
